@@ -537,7 +537,9 @@ workflow {
                     params.Minmapquality,
                     params.Minbasequality,
                     params.readdepthminimum,
-                    params.mpileupothersettings
+                    params.mpileupothersettings,
+                    params.use_target_positions,
+                    file(params.target_positions)
                 )
 
                 // Convert the four-field process output to the downstream-compatible shape:

@@ -165,9 +165,12 @@ process GATHER_VCF {
 Process to filter called variants
 */
 process FILTER_VAR {
+
     tag "${genotypes.baseName}"
+
     label "small"
     label 'usescratch'
+
     input:
         val CR
         val MAF
@@ -179,24 +182,67 @@ process FILTER_VAR {
         val keepmultiallelic
         val gatkreferencevcf
         val keepindels
+
     output:
         tuple val("${chrom}"),path("${genotypefilt}"),val("${index}")
+
     script:
+
     genotypefilt="${genotypes.toString().replace('.vcf.gz','-filtered_with-')}MAF_${MAF}-CR_${CR}-AC_${AC}.vcf.gz"
+
     """
     #!/bin/bash
+
     echo "Start filtering for ${genotypes} on ${CR}"
+
     bcftools index ${genotypes}
+
+    record_count=\$(
+        bcftools view -H ${genotypes} |
+        wc -l
+    )
+
+    echo "Input VCF records: \${record_count}"
+
+    if [[ "\${record_count}" -eq 0 ]]; then
+
+        echo "Input VCF contains no records"
+        echo "Skipping filtering and propagating empty VCF"
+
+        cp ${genotypes} ${genotypefilt}
+
+        if [[ -f "${genotypes}.csi" ]]; then
+            cp "${genotypes}.csi" "${genotypefilt}.csi"
+        elif [[ -f "${genotypes}.tbi" ]]; then
+            cp "${genotypes}.tbi" "${genotypefilt}.tbi"
+        else
+            if [[ "${index}" == "true" ]]; then
+                bcftools index -t ${genotypefilt}
+            else
+                bcftools index -c ${genotypefilt}
+            fi
+        fi
+
+        echo "Empty VCF propagated unchanged"
+        exit 0
+
+    fi
+
     if [[ ${samplecount} -gt 1 ]];
     then
+
         CR_comp=${CR}
+
         if [[ ${CR} -gt 1 ]]
         then
-            CR_comp=\$(echo "scale=10; ${CR}/100"|bc)
+            CR_comp=\$(echo "scale=10; ${CR}/100" | bc)
         fi
+
         referencevcfintersect=""
+
         #Filter final VCF file using filtering options provided by the user
         filt_snps="MAF>=${MAF} && CR>=\${CR_comp} && AC>=${AC} && MQ > ${MQ}"
+
         if [[ ! -z "${otherfilters}" ]];
         then
             filt_snps="\${filt_snps} && ${otherfilters}"
@@ -204,34 +250,72 @@ process FILTER_VAR {
 
         #Split vcf to SNPs and INDELs
         bcftools filter -Ou -i "TYPE=='SNP'" ${genotypes} \\
-        |bcftools view --threads ${task.cpus} -Oz9 -i "\${filt_snps}" -o snps-filtered.vcf.gz
+        | bcftools view --threads ${task.cpus} -Oz9 -i "\${filt_snps}" -o snps-filtered.vcf.gz
+
         bcftools index snps-filtered.vcf.gz
+
         if [[ "${keepindels}" == "yes" ]];
         then
+
             filt_indels="CR>=\${CR_comp}"
-            bcftools view --threads ${task.cpus} -Ou -e "TYPE=='SNP'" ${genotypes} \\
-            |bcftools view --threads ${task.cpus} -Oz -i "\${filt_indels}" -o indels-filtered.vcf.gz
+
+            bcftools view \
+                --threads ${task.cpus} \
+                -Ou \
+                -e "TYPE=='SNP'" \
+                ${genotypes} \\
+            | bcftools view \
+                --threads ${task.cpus} \
+                -Oz \
+                -i "\${filt_indels}" \
+                -o indels-filtered.vcf.gz
+
             bcftools index indels-filtered.vcf.gz
+
         fi
 
         cohortfiltered="${chrom}-genotypes-filtered.vcf.gz"
         cohort="${chrom}-genotypes-multi.vcf.gz"
 
-        bcftools concat -a -d exact --threads ${task.cpus} -Ou *-filtered.vcf.gz \\
-        |bcftools sort -Oz9 -o \${cohort}
+        bcftools concat \
+            -a \
+            -d exact \
+            --threads ${task.cpus} \
+            -Ou \
+            *-filtered.vcf.gz \\
+        | bcftools sort \
+            -Oz9 \
+            -o \${cohort}
 
         bcftools index \${cohort}
-        if [[ "${keepmultiallelic}" != "yes"  ]];
+
+        if [[ "${keepmultiallelic}" != "yes" ]];
         then
-            bcftools view --threads ${task.cpus} -m 2 -M 2 -O z9 \${cohort} -o \${cohortfiltered}
+
+            bcftools view \
+                --threads ${task.cpus} \
+                -m 2 \
+                -M 2 \
+                -Oz9 \
+                \${cohort} \
+                -o \${cohortfiltered}
+
         else
-            bcftools annotate --set-id +'%CHROM\\_%POS\\_%REF\\_%ALT' \${cohort} -O z9 -o \${cohortfiltered}
+
+            bcftools annotate \
+                --set-id +'%CHROM\\_%POS\\_%REF\\_%ALT' \
+                \${cohort} \
+                -Oz9 \
+                -o \${cohortfiltered}
+
         fi
+
         bcftools index \${cohortfiltered}
+
         #Retain all positions in reference vcf file
         if [[ -n "${gatkreferencevcf}" && -f "${gatkreferencevcf}" ]];
         then
-             # Reference VCF exists, filter and process
+
             bcftools view \\
                 -R "${gatkreferencevcf}" \\
                 --threads "${task.cpus}" \\
@@ -242,15 +326,19 @@ process FILTER_VAR {
             bcftools index Positions_in_reference.vcf.gz
 
             bcftools concat \\
-                -a -d exact \\
+                -a \
+                -d exact \\
                 --threads "${task.cpus}" \\
                 Positions_in_reference.vcf.gz \\
                 "\${cohortfiltered}" \\
-                | bcftools sort -Oz9 \\
+            | bcftools sort \
+                -Oz9 \\
                 -o "${genotypefilt}"
+
         else
-            #Generate stats for the filtered vcf file
+
             mv \${cohortfiltered} ${genotypefilt}
+
         fi
 
         if [[ "${index}" == "true" ]];
@@ -259,11 +347,17 @@ process FILTER_VAR {
         else
             bcftools index -c ${genotypefilt}
         fi
-        echo "Filtering comple on ${chrom}"
+
+        echo "Filtering complete on ${chrom}"
+
     else
+
         echo "No filtering performed on the one sample"
+
     fi
+
     #cat .command.log >> "${mainlogpath}/FILTER_VAR.log"
+
     """
 }
 
